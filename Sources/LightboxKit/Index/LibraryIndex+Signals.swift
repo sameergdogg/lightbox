@@ -202,6 +202,38 @@ extension LibraryIndex {
         return result
     }
 
+    /// Vision's feature print for each id that has one, decoded: Float32 values, unit length
+    /// (768 of them for the current request). Close prints mean similar pictures, which is how a
+    /// run of near-identical frames can be told apart from a change of pose or subject.
+    public func featurePrints(ids: some Sequence<String>) throws -> [String: [Float]] {
+        let all = Array(Set(ids))
+        var result: [String: [Float]] = [:]
+        var start = 0
+        while start < all.count {
+            let slice = all[start..<min(start + 500, all.count)]
+            start += slice.count
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
+            let query = try db.prepare("""
+                SELECT id, feature_print FROM signals
+                WHERE status = 0 AND feature_print IS NOT NULL AND id IN (\(placeholders))
+                """)
+            for (offset, id) in slice.enumerated() { query.bind(Int32(offset + 1), id) }
+            while try query.step() {
+                guard let id = query.text(0), let data = query.data(1),
+                      !data.isEmpty, data.count % MemoryLayout<Float>.size == 0 else { continue }
+                result[id] = Self.floats(data)
+            }
+        }
+        return result
+    }
+
+    /// Copies rather than rebinding: a blob's bytes carry no alignment guarantee.
+    static func floats(_ data: Data) -> [Float] {
+        [Float](unsafeUninitializedCapacity: data.count / MemoryLayout<Float>.size) { buffer, count in
+            count = data.copyBytes(to: buffer) / MemoryLayout<Float>.size
+        }
+    }
+
     public struct AnalysisCoverage: Sendable, Encodable, Equatable {
         public var images = 0
         public var ok = 0

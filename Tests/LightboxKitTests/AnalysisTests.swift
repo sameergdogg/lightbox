@@ -89,6 +89,19 @@ enum Synthetic {
         #expect((signals.featurePrint?.count ?? 0) > 0)
         #expect((signals.sharpness ?? 0) > 0)
     }
+
+    /// `featurePrints(ids:)` reads the print as unit-length Float32s; this is what says Vision
+    /// still hands them out that way.
+    @Test func featurePrintIsAUnitFloatVector() async throws {
+        let signals = try await VisionAnalyzer().analyze(Synthetic.checkerboard(cell: 16))
+        let index = try LibraryIndex.inMemory()
+        try index.upsert([photo(1)])
+        try index.saveSignals([(photo(1).id, .ok(signals))], version: VisionAnalyzer.version)
+        let print = try #require(try index.featurePrints(ids: [photo(1).id])[photo(1).id])
+        #expect(print.count == 768)
+        let norm = print.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        #expect(abs(norm - 1) < 0.01)
+    }
 }
 
 @Suite struct SignalStorageTests {
@@ -115,6 +128,17 @@ enum Synthetic {
         #expect(stored.signals == Self.sample())
         #expect(stored.signals?.mainFaces.count == 1, "the 0.25 % face is a passer-by")
         #expect(stored.signals?.minEyeOpenness == 0.29)
+    }
+
+    @Test func featurePrintsComeBackForAnalysedPhotosOnly() throws {
+        let index = try LibraryIndex.inMemory()
+        try index.upsert([photo(1), photo(2), photo(3)])
+        var sample = Self.sample()
+        sample.featurePrint = [Float](arrayLiteral: 0.6, 0.8, 0).withUnsafeBytes { Data($0) }
+        try index.saveSignals([(photo(1).id, .ok(sample)), (photo(2).id, .waitingForPixels("in iCloud"))],
+                              version: VisionAnalyzer.version)
+        let prints = try index.featurePrints(ids: [photo(1).id, photo(2).id, photo(3).id])
+        #expect(prints == [photo(1).id: [0.6, 0.8, 0]])
     }
 
     @Test func reanalysisReplacesFacesAndLabels() throws {
